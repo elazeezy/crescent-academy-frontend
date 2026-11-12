@@ -111,7 +111,7 @@ export default function QuestionUpload({ onExtracted, theme = 'light' }: Questio
       )}
 
       <p className={`text-[11px] ${isDark ? 'text-slate-600' : 'text-slate-400'}`}>
-        Extracted text lands in the box below exactly as read — clean it up, then mark each question&apos;s correct option with a leading <span className="font-mono">*</span> before previewing.
+        Extracted text lands in the box below exactly as read — tidy it up and make sure each question&apos;s correct answer is marked (a <span className="font-mono">*</span>, an <span className="font-mono">Answer: C</span> line, or a tick) before previewing.
       </p>
     </div>
   );

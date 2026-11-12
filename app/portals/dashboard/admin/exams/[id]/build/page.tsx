@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import QuestionUpload from '@/components/exams/QuestionUpload';
 import { isoToLocalInput, localInputToIso } from '@/lib/examWindow';
+import { parseBulkQuestions } from '@/lib/parseBulkQuestions';
 
 interface Question {
   text: string;
@@ -99,46 +100,12 @@ export default function AdminExamBuilderPage({ params }: { params: Promise<{ id:
   const updateOption = (qi: number, oi: number, value: string) =>
     setQuestions((q) => q.map((item, idx) => idx === qi ? { ...item, options: item.options.map((o, j) => j === oi ? value : o) } : item));
 
+  // Shared, very forgiving parser — see lib/parseBulkQuestions.
   const parseBulk = () => {
+    const { questions: parsed, error } = parseBulkQuestions(bulkText);
+    if (error) { setBulkError(error); setBulkPreview(null); return; }
     setBulkError('');
-    const lines = bulkText.split('\n').map((l) => l.trim()).filter(Boolean);
-    const parsed: Question[] = [];
-    let current: { text?: string; options: string[]; correctIndex: number } | null = null;
-
-    const pushCurrent = () => {
-      if (!current) return;
-      if (!current.text || current.options.length < 2) {
-        throw new Error(`Question "${current.text || '(untitled)'}" needs a text and at least 2 options`);
-      }
-      parsed.push({ text: current.text, options: current.options, correctIndex: current.correctIndex });
-    };
-
-    try {
-      for (const line of lines) {
-        const qMatch = line.match(/^\d+[.)]\s*(.+)$/);
-        const optMatch = line.match(/^(\*?)([A-Za-z])[.)]\s*(.+)$/);
-
-        if (qMatch && !optMatch) {
-          pushCurrent();
-          current = { text: qMatch[1].trim(), options: [], correctIndex: 0 };
-        } else if (optMatch && current) {
-          const isCorrect = optMatch[1] === '*';
-          if (isCorrect) current.correctIndex = current.options.length;
-          current.options.push(optMatch[3].trim());
-        } else if (line) {
-          if (current && current.options.length === 0) {
-            current.text = `${current.text} ${line}`.trim();
-          }
-        }
-      }
-      pushCurrent();
-
-      if (parsed.length === 0) throw new Error('No questions could be parsed. Check the format against the example.');
-      setBulkPreview(parsed);
-    } catch (e: any) {
-      setBulkError(e.message || 'Failed to parse questions');
-      setBulkPreview(null);
-    }
+    setBulkPreview(parsed);
   };
 
   const acceptBulkPreview = () => {
@@ -259,14 +226,25 @@ export default function AdminExamBuilderPage({ params }: { params: Promise<{ id:
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
           <div>
             <p className="text-sm font-bold text-slate-900 mb-1">Paste your questions</p>
-            <p className="text-xs text-slate-500 mb-3">
-              One question per number, options as A–D, put a <span className="text-indigo-600 font-mono">*</span> before the correct option&apos;s letter.
-            </p>
+            <p className="text-xs text-slate-500 mb-2">Number each question and list options A–D. As long as the correct answer is marked <span className="font-semibold text-slate-700">somehow</span>, it reads all of these:</p>
+            <ul className="text-[11px] text-slate-500 mb-3 space-y-1 pl-1">
+              <li>• A <span className="text-indigo-600 font-mono">*</span> before the right option &nbsp;—&nbsp; <span className="font-mono text-slate-700">*C. Abuja</span></li>
+              <li>• A tick/note after it &nbsp;—&nbsp; <span className="font-mono text-slate-700">C. Abuja (correct)</span> / <span className="font-mono text-slate-700">✓</span></li>
+              <li>• An <span className="text-indigo-600 font-mono">Answer: C</span> line (letter or full answer text)</li>
+              <li>• An <span className="text-indigo-600 font-mono">Answers:</span> key at the very end</li>
+            </ul>
+            <p className="text-xs text-slate-500 mb-3">Options can be <span className="font-mono text-slate-700">A.</span> / <span className="font-mono text-slate-700">A)</span> / <span className="font-mono text-slate-700">(A)</span>, not case-sensitive. Example:</p>
             <pre className="text-[11px] text-slate-500 bg-slate-50 rounded-xl p-3 mb-3 overflow-x-auto border border-slate-100">{`1. What is the capital of Nigeria?
 A. Lagos
 B. Kano
 *C. Abuja
-D. Ibadan`}</pre>
+D. Ibadan
+
+2. 5 + 7 = ?
+A. 10
+B. 12
+C. 13
+Answer: B`}</pre>
           </div>
           <QuestionUpload theme="light" onExtracted={(text) => setBulkText((prev) => (prev.trim() ? `${prev}\n\n${text}` : text))} />
           <textarea
