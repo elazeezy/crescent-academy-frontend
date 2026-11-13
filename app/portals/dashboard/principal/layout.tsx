@@ -6,13 +6,16 @@ import { usePathname } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import {
   LayoutDashboard, ClipboardList, LogOut, Menu, X,
-  GraduationCap, ShieldCheck, Home,
+  GraduationCap, ShieldCheck, Home, MonitorCheck, Users2, Megaphone,
 } from 'lucide-react';
 import PortalThemeToggle from '@/components/portal/PortalThemeToggle';
 
 const navItems = [
-  { href: '/portals/dashboard/principal',         icon: LayoutDashboard, label: 'Dashboard' },
-  { href: '/portals/dashboard/principal/results', icon: ClipboardList,   label: 'Results & Report Cards' },
+  { href: '/portals/dashboard/principal',          icon: LayoutDashboard, label: 'Dashboard' },
+  { href: '/portals/dashboard/principal/exams',    icon: MonitorCheck,    label: 'CBT Exams' },
+  { href: '/portals/dashboard/principal/results',  icon: ClipboardList,   label: 'Results & Report Cards' },
+  { href: '/portals/dashboard/principal/teachers', icon: Users2,          label: 'Teachers' },
+  { href: '/portals/dashboard/principal/messages', icon: Megaphone,       label: 'Message Students' },
 ];
 
 export default function PrincipalPortalLayout({ children }: { children: React.ReactNode }) {
