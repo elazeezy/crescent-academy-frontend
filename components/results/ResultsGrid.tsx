@@ -28,9 +28,11 @@ interface StudentRow {
   id: string; name: string; studentId: string; initials: string;
   rows: Record<string, Cell>;
 }
+interface Cohort { term: string; session: string; count: number }
 interface GridData {
   section: Section; class: string; term: string; session: string;
   subjects: string[]; students: StudentRow[];
+  cohorts: Cohort[]; savedCount: number;
 }
 
 const gradeColor = (g: string) => {
@@ -62,7 +64,7 @@ export default function ResultsGrid({
 
   const [section, setSection] = useState<Section>(startSection);
   const [targetClass, setTargetClass] = useState(startClass);
-  const [academicSession, setAcademicSession] = useState(sp.get('session') || '2025/2026');
+  const [academicSession, setAcademicSession] = useState(sp.get('session') || '2026/2027');
   const [term, setTerm] = useState(sp.get('term') || '1st Term');
 
   const [data, setData] = useState<GridData | null>(null);
@@ -76,11 +78,13 @@ export default function ResultsGrid({
 
   const classOptions = getClassNamesForSection(section);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (over?: { term?: string; session?: string }) => {
     if (!targetClass) { setError('Pick a class to open its grid.'); return; }
+    const t = over?.term ?? term;
+    const s = over?.session ?? academicSession;
     setLoading(true); setError(''); setData(null); setDirty({}); setToast(null);
     try {
-      const params = new URLSearchParams({ section, class: targetClass, term, session: academicSession });
+      const params = new URLSearchParams({ section, class: targetClass, term: t, session: s });
       const res = await fetch(`${apiBase}?${params}`);
       const json = await res.json();
       if (!res.ok) { setError(json.error ?? 'Failed to load grid'); return; }
@@ -91,6 +95,12 @@ export default function ResultsGrid({
       setLoading(false);
     }
   }, [apiBase, section, targetClass, term, academicSession]);
+
+  const jumpTo = (c: Cohort) => {
+    setTerm(c.term);
+    setAcademicSession(c.session);
+    load({ term: c.term, session: c.session });
+  };
 
   // Live value for a cell field = dirty override if present, else loaded value.
   const valueOf = (studentId: string, subject: string, field: FieldKey): number => {
@@ -283,7 +293,7 @@ export default function ResultsGrid({
           </select>
         </div>
         <button
-          onClick={load}
+          onClick={() => load()}
           disabled={loading || !targetClass}
           className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 rounded-xl text-sm font-bold disabled:opacity-40 transition-all active:scale-95"
         >
@@ -297,6 +307,36 @@ export default function ResultsGrid({
         </div>
       )}
 
+      {/* Quick-jump to terms/sessions that already hold saved scores */}
+      {data && data.cohorts.length > 0 && (
+        <div className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-4">
+          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2.5">
+            Saved scores exist for these terms — tap to load them
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {data.cohorts.map((c) => {
+              const active = c.term === data.term && c.session === data.session;
+              return (
+                <button
+                  key={`${c.term}|${c.session}`}
+                  onClick={() => jumpTo(c)}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 ${
+                    active
+                      ? 'bg-emerald-500 text-white border-emerald-400'
+                      : 'bg-white/5 text-slate-200 border-white/10 hover:bg-white/10 hover:border-emerald-400/40'
+                  }`}
+                >
+                  {c.term} · {c.session}
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${active ? 'bg-white/20' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                    {c.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {data && (data.students.length === 0 ? (
         <div className="py-20 text-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02]">
           <p className="text-slate-400 font-semibold">No students in {data.class}.</p>
@@ -304,50 +344,53 @@ export default function ResultsGrid({
       ) : (
         <>
           <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
-            <p className="text-slate-400">
+            <p className="text-slate-300">
               <span className="font-bold text-white">{data.students.length}</span> students ·{' '}
               <span className="font-bold text-white">{data.subjects.length}</span> subjects ·{' '}
-              <span className="text-emerald-400 font-semibold">{data.term}</span>, {data.session}
+              <span className="text-emerald-300 font-semibold">{data.term}</span>, {data.session} ·{' '}
+              <span className={`font-semibold ${data.savedCount > 0 ? 'text-emerald-300' : 'text-amber-300'}`}>
+                {data.savedCount} already have scores
+              </span>
             </p>
             {dirtyCount > 0 && (
-              <span className="text-amber-400 font-semibold">
+              <span className="text-amber-300 font-semibold">
                 {dirtyCount} unsaved cell{dirtyCount !== 1 ? 's' : ''} across {dirtyStudents} student{dirtyStudents !== 1 ? 's' : ''}
               </span>
             )}
           </div>
 
           {/* The grid */}
-          <div ref={gridRef} className="overflow-auto rounded-2xl border border-white/[0.08] bg-[#0b1220]/60 max-h-[70vh]">
+          <div ref={gridRef} className="overflow-auto rounded-2xl border border-white/12 bg-slate-900 max-h-[72vh] shadow-xl shadow-black/30">
             <table className="border-separate border-spacing-0 text-sm">
               <thead>
                 {/* Subject group header */}
                 <tr>
-                  <th className="sticky left-0 top-0 z-30 bg-[#0d1526] border-b border-r border-white/10 px-4 py-2 text-left align-bottom min-w-[220px]">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Student</span>
+                  <th className="sticky left-0 top-0 z-30 bg-slate-800 border-b border-r border-white/15 px-4 py-2.5 text-left align-bottom min-w-[230px]">
+                    <span className="text-[11px] font-bold text-slate-200 uppercase tracking-widest">Student</span>
                   </th>
-                  {data.subjects.map((subject) => (
+                  {data.subjects.map((subject, i) => (
                     <th
                       key={subject}
                       colSpan={5}
-                      className="sticky top-0 z-20 bg-[#0d1526] border-b border-r border-white/10 px-3 py-2 text-center"
+                      className={`sticky top-0 z-20 border-b border-r border-white/15 px-3 py-2.5 text-center ${i % 2 === 0 ? 'bg-slate-800' : 'bg-slate-800/80'}`}
                     >
-                      <span className="text-xs font-bold text-white whitespace-nowrap">{subject}</span>
+                      <span className="text-[13px] font-bold text-white whitespace-nowrap">{subject}</span>
                     </th>
                   ))}
                 </tr>
                 {/* Field sub-header */}
                 <tr>
-                  <th className="sticky left-0 top-[37px] z-30 bg-[#0d1526] border-b border-r border-white/10 px-4 py-1.5 text-left">
-                    <span className="text-[10px] font-semibold text-slate-600">Name · ID</span>
+                  <th className="sticky left-0 top-[43px] z-30 bg-slate-800 border-b border-r border-white/15 px-4 py-1.5 text-left">
+                    <span className="text-[10px] font-semibold text-slate-400">Name · ID</span>
                   </th>
                   {data.subjects.map((subject) => (
                     [...FIELDS.map((f) => (
-                      <th key={subject + f.key} className="sticky top-[37px] z-20 bg-[#0d1526] border-b border-white/10 px-1.5 py-1.5 text-center min-w-[46px]">
-                        <span className="text-[10px] font-bold text-slate-500">{f.label}</span>
+                      <th key={subject + f.key} className="sticky top-[43px] z-20 bg-slate-800 border-b border-white/12 px-1.5 py-1.5 text-center min-w-[48px]">
+                        <span className="text-[10px] font-bold text-slate-300">{f.label}</span>
                       </th>
                     )),
-                    <th key={subject + '-tot'} className="sticky top-[37px] z-20 bg-[#0d1526] border-b border-r border-white/10 px-1.5 py-1.5 text-center min-w-[56px]">
-                      <span className="text-[10px] font-bold text-emerald-500/80">Tot</span>
+                    <th key={subject + '-tot'} className="sticky top-[43px] z-20 bg-slate-800 border-b border-r border-white/15 px-1.5 py-1.5 text-center min-w-[58px]">
+                      <span className="text-[10px] font-bold text-emerald-300">Tot</span>
                     </th>]
                   ))}
                 </tr>
@@ -355,14 +398,14 @@ export default function ResultsGrid({
               <tbody>
                 {data.students.map((student, rIdx) => (
                   <tr key={student.id} className="group">
-                    <th className="sticky left-0 z-10 bg-[#0b1220] group-hover:bg-[#101a2e] border-b border-r border-white/8 px-4 py-2 text-left min-w-[220px] transition-colors">
+                    <th className={`sticky left-0 z-10 border-b border-r border-white/10 px-4 py-2 text-left min-w-[230px] transition-colors group-hover:bg-slate-700 ${rIdx % 2 === 0 ? 'bg-slate-900' : 'bg-slate-800'}`}>
                       <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 shrink-0 rounded-lg bg-emerald-500/15 border border-emerald-500/20 flex items-center justify-center text-[11px] font-black text-white">
+                        <div className="w-8 h-8 shrink-0 rounded-lg bg-emerald-500/25 border border-emerald-400/30 flex items-center justify-center text-[11px] font-black text-white">
                           {student.initials}
                         </div>
                         <div className="min-w-0">
-                          <p className="font-bold text-white text-[13px] truncate">{student.name}</p>
-                          <p className="text-[10px] text-emerald-400/60 font-mono truncate">{student.studentId}</p>
+                          <p className="font-bold text-white text-[14px] leading-tight truncate">{student.name}</p>
+                          <p className="text-[10px] text-emerald-300/80 font-mono truncate">{student.studentId}</p>
                         </div>
                       </div>
                     </th>
@@ -374,11 +417,12 @@ export default function ResultsGrid({
                         [...FIELDS.map((f, fIdx) => {
                           const colIndex = sIdx * 4 + fIdx;
                           const edited = isCellDirty(student.id, subject, f.key);
+                          const hasSaved = !edited && (valueOf(student.id, subject, f.key) || 0) > 0;
                           return (
-                            <td key={subject + f.key} className="border-b border-white/6 p-0 text-center">
+                            <td key={subject + f.key} className={`border-b border-white/8 p-0 text-center ${rIdx % 2 === 0 ? 'bg-slate-900' : 'bg-slate-800/60'}`}>
                               {locked ? (
-                                <div className="w-full h-9 flex items-center justify-center text-slate-500" title="CBT subject — scored from the exam, not editable here">
-                                  {f.key === 'examScore' ? <Lock size={11} /> : <span className="text-[11px]">{cell?.[f.key] ?? 0}</span>}
+                                <div className="w-full h-9 flex items-center justify-center text-slate-300 bg-sky-500/5" title="CBT subject — scored from the online exam, not editable here">
+                                  {f.key === 'examScore' ? <Lock size={11} className="text-sky-400" /> : <span className="text-[12px] font-semibold">{cell?.[f.key] ?? 0}</span>}
                                 </div>
                               ) : (
                                 <input
@@ -393,18 +437,22 @@ export default function ResultsGrid({
                                   onFocus={(e) => e.currentTarget.select()}
                                   onKeyDown={onKeyDown}
                                   onChange={(e) => setCell(student.id, subject, f.key, e.target.value)}
-                                  className={`w-full h-9 bg-transparent text-center text-[12px] font-semibold outline-none focus:bg-emerald-500/15 focus:ring-1 focus:ring-inset focus:ring-emerald-400/60 transition-colors ${
-                                    edited ? 'text-amber-300 bg-amber-500/10' : 'text-slate-200'
+                                  className={`w-full h-9 text-center text-[13px] font-semibold outline-none placeholder:text-slate-600 focus:bg-emerald-500/20 focus:ring-2 focus:ring-inset focus:ring-emerald-400 transition-colors ${
+                                    edited
+                                      ? 'text-amber-200 bg-amber-500/20'
+                                      : hasSaved
+                                        ? 'text-white bg-emerald-500/5'
+                                        : 'text-slate-200 bg-transparent'
                                   }`}
                                 />
                               )}
                             </td>
                           );
                         }),
-                        <td key={subject + '-tot'} className="border-b border-r border-white/8 px-1.5 py-1 text-center bg-white/[0.02]">
+                        <td key={subject + '-tot'} className={`border-b border-r border-white/12 px-1.5 py-1 text-center ${rIdx % 2 === 0 ? 'bg-slate-800/70' : 'bg-slate-700/40'}`}>
                           <div className="leading-tight">
-                            <span className="text-[12px] font-black text-white">{total || '–'}</span>
-                            <span className={`block text-[9px] font-bold ${gradeColor(grade)}`}>{grade}</span>
+                            <span className="text-[13px] font-black text-white">{total || '–'}</span>
+                            <span className={`block text-[10px] font-bold ${gradeColor(grade)}`}>{grade}</span>
                           </div>
                         </td>]
                       );

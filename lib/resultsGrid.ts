@@ -31,6 +31,12 @@ export interface GridStudentRow {
   rows: Record<string, GridSubjectCell>;
 }
 
+export interface GridCohort {
+  term: string;
+  session: string;
+  count: number;
+}
+
 export interface GridData {
   section: Section;
   class: string;
@@ -38,6 +44,10 @@ export interface GridData {
   session: string;
   subjects: string[];
   students: GridStudentRow[];
+  /** All (term, session) combos that already have saved scores for this class, for quick-jump. */
+  cohorts: GridCohort[];
+  /** How many students already have saved scores for the selected term + session. */
+  savedCount: number;
 }
 
 function emptyCell(): GridSubjectCell {
@@ -66,11 +76,46 @@ export async function loadGrid(opts: {
     (s) => (s.section || 'college') === section && normalise(s.currentClass) === normalise(className),
   );
 
-  const subjects = getSubjectsForClass(className);
-
   const ids = students.map((s) => s._id);
-  const results = (await Result.find({ student: { $in: ids }, term, session }).lean()) as any[];
+
+  // Load every result for this class (any term/session) so we can both fill the selected
+  // grid AND tell the caller which other terms/sessions already hold saved scores.
+  const allResults = (await Result.find(
+    { student: { $in: ids } },
+    'student term session subjects',
+  ).lean()) as any[];
+
+  const results = allResults.filter((r) => r.term === term && r.session === session);
   const byStudent = new Map<string, any>(results.map((r) => [r.student.toString(), r]));
+
+  // Columns = canonical subjects for the class, plus any extra subject names that already
+  // have saved scores for THIS term/session (CBT subjects, custom or renamed subjects),
+  // so nothing a student has already been scored on is ever hidden.
+  const canonical = getSubjectsForClass(className);
+  const seen = new Set(canonical);
+  const extras: string[] = [];
+  for (const r of results) {
+    for (const s of r.subjects ?? []) {
+      if (s?.subjectName && !seen.has(s.subjectName)) {
+        seen.add(s.subjectName);
+        extras.push(s.subjectName);
+      }
+    }
+  }
+  const subjects = [...canonical, ...extras];
+
+  // Cohort summary across all terms/sessions for this class.
+  const cohortMap = new Map<string, number>();
+  for (const r of allResults) {
+    const key = `${r.term}||${r.session}`;
+    cohortMap.set(key, (cohortMap.get(key) ?? 0) + 1);
+  }
+  const cohorts: GridCohort[] = [...cohortMap.entries()]
+    .map(([k, count]) => {
+      const [t, s] = k.split('||');
+      return { term: t, session: s, count };
+    })
+    .sort((a, b) => b.count - a.count);
 
   const rows: GridStudentRow[] = students.map((s) => {
     const sid = s._id.toString();
@@ -101,7 +146,16 @@ export async function loadGrid(opts: {
     };
   });
 
-  return { section, class: className, term, session, subjects, students: rows };
+  return {
+    section,
+    class: className,
+    term,
+    session,
+    subjects,
+    students: rows,
+    cohorts,
+    savedCount: results.length,
+  };
 }
 
 export interface GridEditPayload {
