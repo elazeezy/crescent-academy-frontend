@@ -142,7 +142,7 @@ export default function AdminResults() {
         <Link
           href="/portals/dashboard/admin/results/merge-sessions"
           title="Consolidate results from one session into another"
-          className="flex items-center gap-2 bg-white/5 hover:bg-amber-500/15 text-amber-700 hover:text-amber-600 border border-amber-200 px-3 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95"
+          className="flex items-center gap-2 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 px-3 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95"
         >
           <ShieldAlert size={15} /> Fix Sessions
         </Link>

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowLeft, Loader2, AlertTriangle, CheckCircle2, ArrowRight, Eye, ShieldAlert,
+  ArrowLeft, Loader2, AlertTriangle, CheckCircle2, ArrowRight, Eye, ShieldAlert, Trash2,
 } from 'lucide-react';
 
 const SESSIONS = ['2024/2025', '2025/2026', '2026/2027'];
@@ -45,6 +45,35 @@ export default function MergeSessionsPage() {
   };
 
   const canApply = preview && confirmText.trim().toUpperCase() === 'MERGE';
+
+  // ── Delete an entire session ──
+  const [delSession, setDelSession] = useState('2025/2026');
+  const [delCount, setDelCount] = useState<number | null>(null);
+  const [delDone, setDelDone] = useState<number | null>(null);
+  const [delLoading, setDelLoading] = useState<'preview' | 'apply' | null>(null);
+  const [delConfirm, setDelConfirm] = useState('');
+  const [delError, setDelError] = useState('');
+
+  const runDelete = async (mode: 'preview' | 'apply') => {
+    setDelLoading(mode); setDelError('');
+    if (mode === 'preview') { setDelCount(null); setDelDone(null); setDelConfirm(''); }
+    try {
+      const res = await fetch('/api/admin/results/merge-sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'delete', session: delSession, mode }),
+      });
+      const json = await res.json();
+      if (!res.ok) { setDelError(json.error ?? 'Request failed'); return; }
+      if (mode === 'preview') setDelCount(json.count);
+      else { setDelDone(json.deleted); setDelCount(null); }
+    } catch {
+      setDelError('Network error. Please try again.');
+    } finally {
+      setDelLoading(null);
+    }
+  };
+  const canDelete = delCount !== null && delCount > 0 && delConfirm.trim().toUpperCase() === 'DELETE';
 
   return (
     <div className="max-w-2xl space-y-6 pb-16">
@@ -154,6 +183,75 @@ export default function MergeSessionsPage() {
           )}
         </div>
       )}
+
+      {/* ───────── Delete a whole session ───────── */}
+      <div className="border-t border-white/10 pt-6 mt-2">
+        <h2 className="text-lg font-black text-white flex items-center gap-2">
+          <Trash2 size={18} className="text-red-400" /> Delete a whole session
+        </h2>
+        <p className="text-slate-400 text-sm mt-1 mb-4">
+          Permanently delete <span className="font-semibold text-white">every</span> result saved under one session.
+          Use this only to clear a session entered by mistake. This does not move anything — it erases it.
+        </p>
+
+        <div className="bg-red-500/[0.06] border border-red-500/20 rounded-2xl p-5 space-y-4">
+          <div className="flex items-end gap-3 flex-wrap">
+            <div>
+              <label className="block text-[10px] font-bold text-red-300/80 uppercase tracking-wider mb-1.5">Session to delete</label>
+              <select
+                value={delSession}
+                onChange={(e) => { setDelSession(e.target.value); setDelCount(null); setDelDone(null); }}
+                className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-red-400/30"
+              >
+                {SESSIONS.map((s) => <option key={s} value={s} className="bg-slate-900">{s}</option>)}
+              </select>
+            </div>
+            <button
+              onClick={() => runDelete('preview')}
+              disabled={delLoading !== null}
+              className="flex items-center gap-2 bg-white/8 hover:bg-white/14 text-white px-5 py-2.5 rounded-xl text-sm font-bold border border-white/10 disabled:opacity-40 transition-all active:scale-95"
+            >
+              {delLoading === 'preview' ? <Loader2 size={15} className="animate-spin" /> : <Eye size={15} />} Preview
+            </button>
+          </div>
+
+          {delError && <p className="text-red-400 text-sm font-semibold flex items-center gap-2"><AlertTriangle size={15} /> {delError}</p>}
+
+          {delCount !== null && (
+            delCount === 0 ? (
+              <p className="text-slate-300 text-sm">There are no results under {delSession} — nothing to delete.</p>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-sm text-slate-200">
+                  This will permanently delete <span className="font-black text-red-300">{delCount}</span> result record(s) under{' '}
+                  <span className="font-bold text-white">{delSession}</span>. This cannot be undone.
+                </p>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <input
+                    value={delConfirm}
+                    onChange={(e) => setDelConfirm(e.target.value)}
+                    placeholder="DELETE"
+                    className="w-40 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-red-400/40"
+                  />
+                  <button
+                    onClick={() => runDelete('apply')}
+                    disabled={!canDelete || delLoading !== null}
+                    className="flex items-center gap-2 bg-red-600 hover:bg-red-500 text-white px-5 py-2.5 rounded-xl text-sm font-bold disabled:opacity-40 transition-all active:scale-95"
+                  >
+                    {delLoading === 'apply' ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />} Delete {delSession} permanently
+                  </button>
+                </div>
+              </div>
+            )
+          )}
+
+          {delDone !== null && (
+            <p className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
+              <CheckCircle2 size={16} /> Deleted {delDone} result(s) from {delSession}.
+            </p>
+          )}
+        </div>
+      </div>
 
       {/* Applied result */}
       {applied && (

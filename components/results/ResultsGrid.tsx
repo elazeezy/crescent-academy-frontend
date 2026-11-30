@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
-  ChevronLeft, Loader2, AlertCircle, Save, Table2, CheckCircle2, Lock, RotateCcw,
+  ChevronLeft, Loader2, AlertCircle, Save, Table2, CheckCircle2, RotateCcw, Plus, X,
 } from 'lucide-react';
 import { calculateGrade } from '@/lib/grading';
 import { SECTIONS, getClassNamesForSection, type Section } from '@/lib/subjects';
@@ -31,7 +31,7 @@ interface StudentRow {
 interface Cohort { term: string; session: string; count: number }
 interface GridData {
   section: Section; class: string; term: string; session: string;
-  subjects: string[]; students: StudentRow[];
+  subjects: string[]; customSubjects: string[]; students: StudentRow[];
   cohorts: Cohort[]; savedCount: number;
 }
 
@@ -77,6 +77,15 @@ export default function ResultsGrid({
   const [dirty, setDirty] = useState<Record<string, Record<string, Partial<Record<FieldKey, number>>>>>({});
 
   const classOptions = getClassNamesForSection(section);
+  const subjectsApi = apiBase.replace(/\/grid$/, '/subjects');
+
+  // ── Add / remove custom subject ──
+  const [showAddSubject, setShowAddSubject] = useState(false);
+  const [newSubject, setNewSubject] = useState('');
+  const [addSection, setAddSection] = useState<Section>(startSection);
+  const [addClass, setAddClass] = useState(startClass);
+  const [subjectBusy, setSubjectBusy] = useState(false);
+  const addClassOptions = getClassNamesForSection(addSection);
 
   const load = useCallback(async (over?: { term?: string; session?: string }) => {
     if (!targetClass) { setError('Pick a class to open its grid.'); return; }
@@ -100,6 +109,54 @@ export default function ResultsGrid({
     setTerm(c.term);
     setAcademicSession(c.session);
     load({ term: c.term, session: c.session });
+  };
+
+  const sameClass = (a: string, b: string) =>
+    (a || '').replace(/[\s.]/g, '').toLowerCase() === (b || '').replace(/[\s.]/g, '').toLowerCase();
+
+  const addSubject = async () => {
+    const name = newSubject.trim();
+    if (!name || !addClass) return;
+    setSubjectBusy(true); setToast(null);
+    try {
+      const res = await fetch(subjectsApi, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: addSection, class: addClass, name }),
+      });
+      const json = await res.json();
+      if (!res.ok) { setToast({ type: 'error', text: json.error ?? 'Could not add subject' }); return; }
+      setNewSubject('');
+      setShowAddSubject(false);
+      setToast({ type: 'success', text: `"${name}" added to ${addClass}.` });
+      // If the grid is currently showing that class, reload so the new column appears.
+      if (data && addSection === section && sameClass(addClass, targetClass)) {
+        load();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network error adding subject.' });
+    } finally {
+      setSubjectBusy(false);
+    }
+  };
+
+  const removeSubject = async (name: string) => {
+    if (!data) return;
+    if (!confirm(`Remove the subject "${name}" from ${data.class}? Saved scores for it are not deleted, but the column is hidden.`)) return;
+    setSubjectBusy(true); setToast(null);
+    try {
+      const res = await fetch(subjectsApi, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: data.section, class: data.class, name }),
+      });
+      if (!res.ok) { const j = await res.json(); setToast({ type: 'error', text: j.error ?? 'Could not remove subject' }); return; }
+      load();
+    } catch {
+      setToast({ type: 'error', text: 'Network error removing subject.' });
+    } finally {
+      setSubjectBusy(false);
+    }
   };
 
   // Live value for a cell field = dirty override if present, else loaded value.
@@ -299,7 +356,69 @@ export default function ResultsGrid({
         >
           {loading ? <Loader2 size={15} className="animate-spin" /> : <Table2 size={15} />} Open Grid
         </button>
+        <button
+          onClick={() => {
+            setShowAddSubject((v) => !v);
+            setAddSection(section);
+            setAddClass(targetClass || (classOptions[0] ?? ''));
+          }}
+          className="flex items-center gap-2 bg-white/8 hover:bg-white/14 text-white px-4 py-2.5 rounded-xl text-sm font-bold border border-white/10 transition-all active:scale-95"
+        >
+          <Plus size={15} /> Add Subject
+        </button>
       </div>
+
+      {/* Add-subject inline form */}
+      {showAddSubject && (
+        <div className="bg-emerald-500/[0.06] border border-emerald-500/20 rounded-2xl p-5 flex flex-wrap items-end gap-4">
+          <div className="flex-1 min-w-[200px]">
+            <label className="block text-[10px] font-bold text-emerald-300/80 uppercase tracking-wider mb-1.5">New subject name</label>
+            <input
+              value={newSubject}
+              onChange={(e) => setNewSubject(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') addSubject(); }}
+              placeholder="e.g. Further Mathematics"
+              autoFocus
+              className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400/40"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Section</label>
+            <select
+              value={addSection}
+              onChange={(e) => {
+                const next = e.target.value as Section;
+                setAddSection(next);
+                const opts = getClassNamesForSection(next);
+                setAddClass((c) => (opts.includes(c) ? c : (opts[0] ?? '')));
+              }}
+              className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400/30"
+            >
+              {SECTIONS.map((s) => <option key={s.value} value={s.value} className="bg-slate-900">{s.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Class</label>
+            <select
+              value={addClass}
+              onChange={(e) => setAddClass(e.target.value)}
+              className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400/30"
+            >
+              {addClassOptions.map((c) => <option key={c} value={c} className="bg-slate-900">{c}</option>)}
+            </select>
+          </div>
+          <button
+            onClick={addSubject}
+            disabled={subjectBusy || !newSubject.trim() || !addClass}
+            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 rounded-xl text-sm font-bold disabled:opacity-40 transition-all active:scale-95"
+          >
+            {subjectBusy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />} Add to class
+          </button>
+          <p className="w-full text-[11px] text-slate-400">
+            The subject becomes a column for every student in that class, and is saved so it stays.
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/20 text-red-400 rounded-xl px-4 py-3 text-sm font-semibold">
@@ -368,15 +487,29 @@ export default function ResultsGrid({
                   <th className="sticky left-0 top-0 z-30 bg-slate-800 border-b border-r border-white/15 px-4 py-2.5 text-left align-bottom min-w-[230px]">
                     <span className="text-[11px] font-bold text-slate-200 uppercase tracking-widest">Student</span>
                   </th>
-                  {data.subjects.map((subject, i) => (
-                    <th
-                      key={subject}
-                      colSpan={5}
-                      className={`sticky top-0 z-20 border-b border-r border-white/15 px-3 py-2.5 text-center ${i % 2 === 0 ? 'bg-slate-800' : 'bg-slate-800/80'}`}
-                    >
-                      <span className="text-[13px] font-bold text-white whitespace-nowrap">{subject}</span>
-                    </th>
-                  ))}
+                  {data.subjects.map((subject, i) => {
+                    const custom = data.customSubjects.includes(subject);
+                    return (
+                      <th
+                        key={subject}
+                        colSpan={5}
+                        className={`sticky top-0 z-20 border-b border-r border-white/15 px-3 py-2.5 text-center ${i % 2 === 0 ? 'bg-slate-800' : 'bg-slate-800/80'}`}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="text-[13px] font-bold text-white whitespace-nowrap">{subject}</span>
+                          {custom && (
+                            <button
+                              onClick={() => removeSubject(subject)}
+                              title="Remove this added subject from the class"
+                              className="text-slate-400 hover:text-red-400 transition-colors"
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
+                        </span>
+                      </th>
+                    );
+                  })}
                 </tr>
                 {/* Field sub-header */}
                 <tr>
@@ -410,9 +543,7 @@ export default function ResultsGrid({
                       </div>
                     </th>
                     {data.subjects.map((subject, sIdx) => {
-                      const cell = student.rows[subject];
                       const { total, grade } = liveTotalGrade(student.id, subject);
-                      const locked = cell?.isCbt;
                       return (
                         [...FIELDS.map((f, fIdx) => {
                           const colIndex = sIdx * 4 + fIdx;
@@ -420,32 +551,26 @@ export default function ResultsGrid({
                           const hasSaved = !edited && (valueOf(student.id, subject, f.key) || 0) > 0;
                           return (
                             <td key={subject + f.key} className={`border-b border-white/8 p-0 text-center ${rIdx % 2 === 0 ? 'bg-slate-900' : 'bg-slate-800/60'}`}>
-                              {locked ? (
-                                <div className="w-full h-9 flex items-center justify-center text-slate-300 bg-sky-500/5" title="CBT subject — scored from the online exam, not editable here">
-                                  {f.key === 'examScore' ? <Lock size={11} className="text-sky-400" /> : <span className="text-[12px] font-semibold">{cell?.[f.key] ?? 0}</span>}
-                                </div>
-                              ) : (
-                                <input
-                                  type="number"
-                                  inputMode="decimal"
-                                  min={0}
-                                  max={f.max}
-                                  data-r={rIdx}
-                                  data-c={colIndex}
-                                  value={valueOf(student.id, subject, f.key) || ''}
-                                  placeholder="0"
-                                  onFocus={(e) => e.currentTarget.select()}
-                                  onKeyDown={onKeyDown}
-                                  onChange={(e) => setCell(student.id, subject, f.key, e.target.value)}
-                                  className={`w-full h-9 text-center text-[13px] font-semibold outline-none placeholder:text-slate-600 focus:bg-emerald-500/20 focus:ring-2 focus:ring-inset focus:ring-emerald-400 transition-colors ${
-                                    edited
-                                      ? 'text-amber-200 bg-amber-500/20'
-                                      : hasSaved
-                                        ? 'text-white bg-emerald-500/5'
-                                        : 'text-slate-200 bg-transparent'
-                                  }`}
-                                />
-                              )}
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                min={0}
+                                max={f.max}
+                                data-r={rIdx}
+                                data-c={colIndex}
+                                value={valueOf(student.id, subject, f.key) || ''}
+                                placeholder="0"
+                                onFocus={(e) => e.currentTarget.select()}
+                                onKeyDown={onKeyDown}
+                                onChange={(e) => setCell(student.id, subject, f.key, e.target.value)}
+                                className={`w-full h-9 text-center text-[13px] font-semibold outline-none placeholder:text-slate-600 focus:bg-emerald-500/20 focus:ring-2 focus:ring-inset focus:ring-emerald-400 transition-colors ${
+                                  edited
+                                    ? 'text-amber-200 bg-amber-500/20'
+                                    : hasSaved
+                                      ? 'text-white bg-emerald-500/5'
+                                      : 'text-slate-200 bg-transparent'
+                                }`}
+                              />
                             </td>
                           );
                         }),
@@ -463,8 +588,8 @@ export default function ResultsGrid({
             </table>
           </div>
 
-          <p className="text-[11px] text-slate-600 flex items-center gap-1.5">
-            <Lock size={11} /> Cells locked with a padlock are CBT subjects — their exam score comes from the online exam and can only be changed in the exam grader.
+          <p className="text-[11px] text-slate-500">
+            Every score is editable. Cells with a saved score are tinted green; edits you haven&apos;t saved are amber.
           </p>
         </>
       ))}

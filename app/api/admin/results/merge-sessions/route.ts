@@ -23,9 +23,30 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
 
+  const mode = body.mode === 'apply' ? 'apply' : 'preview';
+
+  // ── Delete an entire session's results ──
+  if (body.op === 'delete') {
+    const target = typeof body.session === 'string' ? body.session.trim() : '';
+    if (!target) {
+      return NextResponse.json({ error: 'A session to delete is required' }, { status: 400 });
+    }
+    try {
+      await dbConnect();
+      const count = await Result.countDocuments({ session: target });
+      if (mode === 'preview') {
+        return NextResponse.json({ op: 'delete', mode: 'preview', session: target, count });
+      }
+      const res = await Result.deleteMany({ session: target });
+      return NextResponse.json({ op: 'delete', mode: 'apply', session: target, deleted: res.deletedCount ?? 0 });
+    } catch (err: any) {
+      console.error('delete-session error:', err);
+      return NextResponse.json({ error: err?.message ?? 'Failed to delete session' }, { status: 500 });
+    }
+  }
+
   const from = typeof body.from === 'string' ? body.from.trim() : '';
   const to = typeof body.to === 'string' ? body.to.trim() : '';
-  const mode = body.mode === 'apply' ? 'apply' : 'preview';
 
   if (!from || !to) {
     return NextResponse.json({ error: 'Both "from" and "to" sessions are required' }, { status: 400 });

@@ -1,6 +1,7 @@
 import dbConnect from '@/lib/dbConnect';
 import Student from '@/models/Student';
 import Result from '@/models/Result';
+import CustomSubject from '@/models/CustomSubject';
 import { calculateGrade } from '@/lib/grading';
 import { getSubjectsForClass, type Section } from '@/lib/subjects';
 
@@ -43,6 +44,8 @@ export interface GridData {
   term: string;
   session: string;
   subjects: string[];
+  /** Subset of `subjects` that are staff-added custom subjects (removable). */
+  customSubjects: string[];
   students: GridStudentRow[];
   /** All (term, session) combos that already have saved scores for this class, for quick-jump. */
   cohorts: GridCohort[];
@@ -88,21 +91,26 @@ export async function loadGrid(opts: {
   const results = allResults.filter((r) => r.term === term && r.session === session);
   const byStudent = new Map<string, any>(results.map((r) => [r.student.toString(), r]));
 
-  // Columns = canonical subjects for the class, plus any extra subject names that already
-  // have saved scores for THIS term/session (CBT subjects, custom or renamed subjects),
-  // so nothing a student has already been scored on is ever hidden.
+  // Staff-added custom subjects for this exact class + section (loose class match).
+  const customDocs = (await CustomSubject.find({ section }).lean()) as any[];
+  const customSubjects = customDocs
+    .filter((c) => normalise(c.className) === normalise(className))
+    .map((c) => c.name as string);
+
+  // Columns = canonical subjects for the class, then staff-added custom subjects,
+  // then any extra subject names that already have saved scores for THIS term/session
+  // (renamed/legacy subjects), so nothing a student has been scored on is ever hidden.
   const canonical = getSubjectsForClass(className);
-  const seen = new Set(canonical);
-  const extras: string[] = [];
+  const seen = new Set<string>();
+  const subjects: string[] = [];
+  const pushSubject = (name: string) => {
+    if (name && !seen.has(name)) { seen.add(name); subjects.push(name); }
+  };
+  canonical.forEach(pushSubject);
+  customSubjects.forEach(pushSubject);
   for (const r of results) {
-    for (const s of r.subjects ?? []) {
-      if (s?.subjectName && !seen.has(s.subjectName)) {
-        seen.add(s.subjectName);
-        extras.push(s.subjectName);
-      }
-    }
+    for (const s of r.subjects ?? []) if (s?.subjectName) pushSubject(s.subjectName);
   }
-  const subjects = [...canonical, ...extras];
 
   // Cohort summary across all terms/sessions for this class.
   const cohortMap = new Map<string, number>();
@@ -152,10 +160,51 @@ export async function loadGrid(opts: {
     term,
     session,
     subjects,
+    customSubjects,
     students: rows,
     cohorts,
     savedCount: results.length,
   };
+}
+
+export async function addCustomSubject(opts: {
+  section: Section;
+  className: string;
+  name: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const name = (opts.name || '').trim();
+  const className = (opts.className || '').trim();
+  if (!name) return { ok: false, error: 'Subject name is required' };
+  if (!className) return { ok: false, error: 'Class is required' };
+  if (name.length > 60) return { ok: false, error: 'Subject name is too long' };
+
+  await dbConnect();
+  try {
+    await CustomSubject.updateOne(
+      { section: opts.section, className, name },
+      { $setOnInsert: { section: opts.section, className, name } },
+      { upsert: true },
+    );
+    return { ok: true };
+  } catch (err: any) {
+    // Duplicate key just means it already exists — treat as success.
+    if (err?.code === 11000) return { ok: true };
+    return { ok: false, error: err?.message ?? 'Failed to add subject' };
+  }
+}
+
+export async function removeCustomSubject(opts: {
+  section: Section;
+  className: string;
+  name: string;
+}): Promise<{ ok: boolean }> {
+  await dbConnect();
+  await CustomSubject.deleteOne({
+    section: opts.section,
+    className: (opts.className || '').trim(),
+    name: (opts.name || '').trim(),
+  });
+  return { ok: true };
 }
 
 export interface GridEditPayload {
@@ -200,11 +249,8 @@ export async function bulkSaveGrid(opts: {
 
       for (const sub of edit.subjects) {
         if (!sub?.subjectName) continue;
-        const prior = merged.get(sub.subjectName);
-        // Never overwrite a CBT subject through the grid — its objective score is
-        // exam-derived and must not be editable as a plain exam mark.
-        if (prior?.isCbt) continue;
-
+        // Every subject is freely editable, including ones first recorded via CBT.
+        // Editing one here turns it into a plain, manually-scored subject.
         const test1 = clamp(sub.test1, 0, 10);
         const test2 = clamp(sub.test2, 0, 10);
         const test3 = clamp(sub.test3, 0, 10);
