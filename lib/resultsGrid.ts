@@ -1,0 +1,193 @@
+import dbConnect from '@/lib/dbConnect';
+import Student from '@/models/Student';
+import Result from '@/models/Result';
+import { calculateGrade } from '@/lib/grading';
+import { getSubjectsForClass, type Section } from '@/lib/subjects';
+
+// Loose class match so "J.S.S. 1", "JSS1", "jss 1" all count as the same class —
+// identical to the normaliser used on the results list pages.
+const normalise = (s: string) => (s || '').replace(/[\s.]/g, '').toLowerCase();
+
+const clamp = (n: any, min: number, max: number) =>
+  Math.min(Math.max(Number(n) || 0, min), max);
+
+export interface GridSubjectCell {
+  test1: number;
+  test2: number;
+  test3: number;
+  examScore: number;
+  total: number;
+  grade: string;
+  isCbt: boolean;
+  objectiveScore?: number;
+  theoryScore?: number;
+}
+
+export interface GridStudentRow {
+  id: string;
+  name: string;
+  studentId: string;
+  initials: string;
+  rows: Record<string, GridSubjectCell>;
+}
+
+export interface GridData {
+  section: Section;
+  class: string;
+  term: string;
+  session: string;
+  subjects: string[];
+  students: GridStudentRow[];
+}
+
+function emptyCell(): GridSubjectCell {
+  return { test1: 0, test2: 0, test3: 0, examScore: 0, total: 0, grade: '-', isCbt: false };
+}
+
+/**
+ * Load the editable grid for one class + term + session: every student in the class
+ * (rows), the full subject list for the class (columns), and each student's existing
+ * scores for that term. Subjects with no saved score come back as empty, editable cells.
+ */
+export async function loadGrid(opts: {
+  section: Section;
+  className: string;
+  term: string;
+  session: string;
+}): Promise<GridData> {
+  const { section, className, term, session } = opts;
+  await dbConnect();
+
+  const all = (await Student.find({}, 'firstName lastName studentId currentClass section')
+    .sort({ lastName: 1, firstName: 1 })
+    .lean()) as any[];
+
+  const students = all.filter(
+    (s) => (s.section || 'college') === section && normalise(s.currentClass) === normalise(className),
+  );
+
+  const subjects = getSubjectsForClass(className);
+
+  const ids = students.map((s) => s._id);
+  const results = (await Result.find({ student: { $in: ids }, term, session }).lean()) as any[];
+  const byStudent = new Map<string, any>(results.map((r) => [r.student.toString(), r]));
+
+  const rows: GridStudentRow[] = students.map((s) => {
+    const sid = s._id.toString();
+    const result = byStudent.get(sid);
+    const cells: Record<string, GridSubjectCell> = {};
+    for (const subject of subjects) {
+      const found = (result?.subjects ?? []).find((x: any) => x.subjectName === subject);
+      cells[subject] = found
+        ? {
+            test1: found.test1 ?? 0,
+            test2: found.test2 ?? 0,
+            test3: found.test3 ?? 0,
+            examScore: found.examScore ?? 0,
+            total: found.total ?? 0,
+            grade: found.grade ?? '-',
+            isCbt: !!found.isCbt,
+            objectiveScore: found.objectiveScore,
+            theoryScore: found.theoryScore,
+          }
+        : emptyCell();
+    }
+    return {
+      id: sid,
+      name: `${s.firstName} ${s.lastName}`,
+      studentId: s.studentId,
+      initials: `${(s.firstName || '?')[0] ?? ''}${(s.lastName || '?')[0] ?? ''}`.toUpperCase(),
+      rows: cells,
+    };
+  });
+
+  return { section, class: className, term, session, subjects, students: rows };
+}
+
+export interface GridEditPayload {
+  studentId: string;
+  subjects: { subjectName: string; test1: any; test2: any; test3: any; examScore: any }[];
+}
+
+export interface BulkSaveResult {
+  studentId: string;
+  gpa: number;
+  saved: boolean;
+  error?: string;
+}
+
+/**
+ * Merge-safe bulk save. For each student it rewrites ONLY the plain (non-CBT) subject
+ * scores sent in the payload, carrying forward every other subject already on the result
+ * — including CBT-recorded subjects — and leaving traits, attendance, comments, signatures
+ * and the published flag completely untouched. Nothing a teacher didn't type is overwritten.
+ */
+export async function bulkSaveGrid(opts: {
+  term: string;
+  session: string;
+  edits: GridEditPayload[];
+}): Promise<{ results: BulkSaveResult[] }> {
+  const { term, session, edits } = opts;
+  await dbConnect();
+
+  const out: BulkSaveResult[] = [];
+
+  for (const edit of edits) {
+    try {
+      const existing = (await Result.findOne({
+        student: edit.studentId,
+        term,
+        session,
+      }).lean()) as any;
+
+      // Start from whatever subjects already exist (preserve CBT + untouched subjects).
+      const merged = new Map<string, any>();
+      for (const s of existing?.subjects ?? []) merged.set(s.subjectName, s);
+
+      for (const sub of edit.subjects) {
+        if (!sub?.subjectName) continue;
+        const prior = merged.get(sub.subjectName);
+        // Never overwrite a CBT subject through the grid — its objective score is
+        // exam-derived and must not be editable as a plain exam mark.
+        if (prior?.isCbt) continue;
+
+        const test1 = clamp(sub.test1, 0, 10);
+        const test2 = clamp(sub.test2, 0, 10);
+        const test3 = clamp(sub.test3, 0, 10);
+        const examScore = clamp(sub.examScore, 0, 70);
+        const total = Math.min(test1 + test2 + test3 + examScore, 100);
+        merged.set(sub.subjectName, {
+          subjectName: sub.subjectName,
+          test1,
+          test2,
+          test3,
+          examScore,
+          total,
+          grade: calculateGrade(total),
+        });
+      }
+
+      const subjectsArr = [...merged.values()];
+      // GPA here mirrors the rest of the app: mean subject total across recorded subjects.
+      const scored = subjectsArr.filter((s) => (s.total ?? 0) > 0 || s.isCbt);
+      const basis = scored.length > 0 ? scored : subjectsArr;
+      const gpa =
+        basis.length > 0 ? basis.reduce((acc, s) => acc + (s.total ?? 0), 0) / basis.length : 0;
+
+      await Result.findOneAndUpdate(
+        { student: edit.studentId, term, session },
+        {
+          $set: { subjects: subjectsArr, gpa },
+          $setOnInsert: { student: edit.studentId, term, session },
+        },
+        { upsert: true, setDefaultsOnInsert: true },
+      );
+
+      out.push({ studentId: edit.studentId, gpa, saved: true });
+    } catch (err: any) {
+      out.push({ studentId: edit.studentId, gpa: 0, saved: false, error: err?.message ?? 'save failed' });
+    }
+  }
+
+  return { results: out };
+}

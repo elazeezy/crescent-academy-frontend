@@ -4,7 +4,7 @@ import Student from '@/models/Student';
 import Result from '@/models/Result';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { ClipboardList, Eye, CheckCircle2, Clock, ChevronLeft, Users, Sheet, Building2, FlaskConical } from 'lucide-react';
+import { ClipboardList, Eye, CheckCircle2, Clock, ChevronLeft, Users, Sheet, Building2, FlaskConical, Table2 } from 'lucide-react';
 import { CLASS_NAMES, SCIENCE_CLASS_NAMES } from '@/lib/subjects';
 
 export const dynamic = 'force-dynamic';
@@ -54,6 +54,12 @@ export default async function TeacherResultsPage({
           <p className="text-slate-400 text-sm mt-1">
             Pick any class in either section, then choose a student to enter or edit their results.
           </p>
+          <Link
+            href="/portals/dashboard/teacher/results/grid"
+            className="mt-4 inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95"
+          >
+            <Table2 size={15} /> Open Grid Entry — edit a whole class at once
+          </Link>
         </div>
 
         {(['college', 'science'] as const).map((sectionKey) => {
@@ -120,12 +126,20 @@ export default async function TeacherResultsPage({
             {meta.label} — {students.length} student{students.length !== 1 ? 's' : ''}
           </p>
         </div>
-        <Link
-          href={`/portals/dashboard/teacher/results/broadsheet?section=${selectedSection}&class=${encodeURIComponent(selectedClass)}`}
-          className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95"
-        >
-          <Sheet size={15} /> Broadsheet
-        </Link>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Link
+            href={`/portals/dashboard/teacher/results/grid?section=${selectedSection}&class=${encodeURIComponent(selectedClass)}`}
+            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95"
+          >
+            <Table2 size={15} /> Grid Entry
+          </Link>
+          <Link
+            href={`/portals/dashboard/teacher/results/broadsheet?section=${selectedSection}&class=${encodeURIComponent(selectedClass)}`}
+            className="flex items-center gap-2 bg-white/8 hover:bg-white/14 text-slate-200 px-4 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95 border border-white/10"
+          >
+            <Sheet size={15} /> Broadsheet
+          </Link>
+        </div>
       </div>
 
       {/* Summary strip */}

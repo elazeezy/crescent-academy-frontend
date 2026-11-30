@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft, FileText, Search, X, CheckCircle, Loader2,
-  MessageSquare, ChevronDown, ChevronUp, Save, Globe, GlobeLock, Pencil,
+  MessageSquare, ChevronDown, ChevronUp, Save, Globe, GlobeLock, Pencil, Table2,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -164,6 +164,12 @@ export default function PrincipalResults() {
             {results.length} result{results.length !== 1 ? 's' : ''} across both sections · edit scores and add your comment
           </p>
         </div>
+        <Link
+          href="/portals/dashboard/principal/results/grid"
+          className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95 shrink-0"
+        >
+          <Table2 size={15} /> Grid Entry
+        </Link>
       </div>
 
       {/* Section toggle */}
