@@ -2,8 +2,21 @@ import dbConnect from '@/lib/dbConnect';
 import Student from '@/models/Student';
 import Result from '@/models/Result';
 import CustomSubject from '@/models/CustomSubject';
+import HiddenSubject from '@/models/HiddenSubject';
+import ClassSignature from '@/models/ClassSignature';
 import { calculateGrade } from '@/lib/grading';
 import { getSubjectsForClass, type Section } from '@/lib/subjects';
+
+export type SignatureType = 'formMasterSignature' | 'principalSignature' | 'schoolStamp';
+const SIGNATURE_TYPES: SignatureType[] = ['formMasterSignature', 'principalSignature', 'schoolStamp'];
+
+/** _id of every student in a section + class (loose class-name match). */
+async function getClassStudentIds(section: Section, className: string): Promise<any[]> {
+  const all = (await Student.find({}, 'currentClass section').lean()) as any[];
+  return all
+    .filter((s) => (s.section || 'college') === section && normalise(s.currentClass) === normalise(className))
+    .map((s) => s._id);
+}
 
 // Loose class match so "J.S.S. 1", "JSS1", "jss 1" all count as the same class —
 // identical to the normaliser used on the results list pages.
@@ -51,6 +64,8 @@ export interface GridData {
   cohorts: GridCohort[];
   /** How many students already have saved scores for the selected term + session. */
   savedCount: number;
+  /** Signatures/stamp uploaded once for this whole class + term + session, if any. */
+  signatures: { formMasterSignature: string; principalSignature: string; schoolStamp: string };
 }
 
 function emptyCell(): GridSubjectCell {
@@ -97,14 +112,24 @@ export async function loadGrid(opts: {
     .filter((c) => normalise(c.className) === normalise(className))
     .map((c) => c.name as string);
 
+  // Subjects staff have removed from this class — filtered out of the grid entirely,
+  // even canonical ones and ones that already have saved scores.
+  const hiddenDocs = (await HiddenSubject.find({ section }).lean()) as any[];
+  const hiddenSet = new Set(
+    hiddenDocs
+      .filter((h) => normalise(h.className) === normalise(className))
+      .map((h) => h.name as string),
+  );
+
   // Columns = canonical subjects for the class, then staff-added custom subjects,
   // then any extra subject names that already have saved scores for THIS term/session
-  // (renamed/legacy subjects), so nothing a student has been scored on is ever hidden.
+  // (renamed/legacy subjects), so nothing a student has been scored on is ever hidden —
+  // except subjects staff explicitly removed, which never appear.
   const canonical = getSubjectsForClass(className);
   const seen = new Set<string>();
   const subjects: string[] = [];
   const pushSubject = (name: string) => {
-    if (name && !seen.has(name)) { seen.add(name); subjects.push(name); }
+    if (name && !seen.has(name) && !hiddenSet.has(name)) { seen.add(name); subjects.push(name); }
   };
   canonical.forEach(pushSubject);
   customSubjects.forEach(pushSubject);
@@ -154,6 +179,13 @@ export async function loadGrid(opts: {
     };
   });
 
+  const sigDoc = (await ClassSignature.findOne({
+    section,
+    className: className.trim(),
+    term,
+    session,
+  }).lean()) as any;
+
   return {
     section,
     class: className,
@@ -164,6 +196,11 @@ export async function loadGrid(opts: {
     students: rows,
     cohorts,
     savedCount: results.length,
+    signatures: {
+      formMasterSignature: sigDoc?.formMasterSignature || '',
+      principalSignature: sigDoc?.principalSignature || '',
+      schoolStamp: sigDoc?.schoolStamp || '',
+    },
   };
 }
 
@@ -185,6 +222,8 @@ export async function addCustomSubject(opts: {
       { $setOnInsert: { section: opts.section, className, name } },
       { upsert: true },
     );
+    // Adding a subject un-hides it, in case it was previously removed.
+    await HiddenSubject.deleteOne({ section: opts.section, className, name });
     return { ok: true };
   } catch (err: any) {
     // Duplicate key just means it already exists — treat as success.
@@ -193,18 +232,78 @@ export async function addCustomSubject(opts: {
   }
 }
 
+/**
+ * Remove a subject from a class's grid. A staff-added custom subject is deleted outright;
+ * a built-in (canonical) subject can't be deleted, so it is recorded as hidden instead.
+ * Either way the column stops showing in the grid. Saved scores are never touched.
+ */
 export async function removeCustomSubject(opts: {
   section: Section;
   className: string;
   name: string;
-}): Promise<{ ok: boolean }> {
+}): Promise<{ ok: boolean; error?: string }> {
   await dbConnect();
-  await CustomSubject.deleteOne({
-    section: opts.section,
-    className: (opts.className || '').trim(),
-    name: (opts.name || '').trim(),
-  });
+  const className = (opts.className || '').trim();
+  const name = (opts.name || '').trim();
+  if (!name || !className) return { ok: true };
+
+  // Only subjects with nothing recorded may be removed. Refuse if any student in the
+  // class has a saved score for this subject in ANY term/session.
+  const ids = await getClassStudentIds(opts.section, className);
+  const scored = await Result.findOne({
+    student: { $in: ids },
+    subjects: {
+      $elemMatch: {
+        subjectName: name,
+        $or: [{ total: { $gt: 0 } }, { isCbt: true }],
+      },
+    },
+  }).lean();
+  if (scored) {
+    return {
+      ok: false,
+      error: `"${name}" has recorded scores, so it can't be removed. Only subjects with nothing recorded can be removed.`,
+    };
+  }
+
+  await CustomSubject.deleteOne({ section: opts.section, className, name });
+  // Also record it as hidden so canonical subjects (not stored anywhere) stay removed.
+  await HiddenSubject.updateOne(
+    { section: opts.section, className, name },
+    { $setOnInsert: { section: opts.section, className, name } },
+    { upsert: true },
+  );
   return { ok: true };
+}
+
+/**
+ * Save a single signature/stamp for a whole class + term + session: store it so it
+ * persists and is picked up by future saves, then stamp it onto every result that
+ * already exists for the class. Returns how many existing results were updated.
+ */
+export async function saveClassSignature(opts: {
+  section: Section;
+  className: string;
+  term: string;
+  session: string;
+  type: SignatureType;
+  url: string;
+}): Promise<{ ok: boolean; updated: number }> {
+  await dbConnect();
+  const className = (opts.className || '').trim();
+
+  await ClassSignature.updateOne(
+    { section: opts.section, className, term: opts.term, session: opts.session },
+    { $set: { [opts.type]: opts.url } },
+    { upsert: true },
+  );
+
+  const ids = await getClassStudentIds(opts.section, className);
+  const res = await Result.updateMany(
+    { student: { $in: ids }, term: opts.term, session: opts.session },
+    { $set: { [opts.type]: opts.url } },
+  );
+  return { ok: true, updated: (res as any).modifiedCount ?? 0 };
 }
 
 export interface GridEditPayload {
@@ -229,9 +328,23 @@ export async function bulkSaveGrid(opts: {
   term: string;
   session: string;
   edits: GridEditPayload[];
+  section?: Section;
+  className?: string;
 }): Promise<{ results: BulkSaveResult[] }> {
   const { term, session, edits } = opts;
   await dbConnect();
+
+  // If this class has signatures uploaded once for the whole class, carry them onto
+  // each saved result that doesn't already have its own — so new results are signed too.
+  let classSig: any = null;
+  if (opts.section && opts.className) {
+    classSig = await ClassSignature.findOne({
+      section: opts.section,
+      className: opts.className.trim(),
+      term,
+      session,
+    }).lean();
+  }
 
   const out: BulkSaveResult[] = [];
 
@@ -274,10 +387,18 @@ export async function bulkSaveGrid(opts: {
       const gpa =
         basis.length > 0 ? basis.reduce((acc, s) => acc + (s.total ?? 0), 0) / basis.length : 0;
 
+      // Fill in any class-wide signature this result doesn't already carry.
+      const sigSet: Record<string, string> = {};
+      if (classSig) {
+        for (const t of SIGNATURE_TYPES) {
+          if (classSig[t] && !existing?.[t]) sigSet[t] = classSig[t];
+        }
+      }
+
       await Result.findOneAndUpdate(
         { student: edit.studentId, term, session },
         {
-          $set: { subjects: subjectsArr, gpa },
+          $set: { subjects: subjectsArr, gpa, ...sigSet },
           $setOnInsert: { student: edit.studentId, term, session },
         },
         { upsert: true, setDefaultsOnInsert: true },

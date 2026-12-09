@@ -45,13 +45,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
 
-  const { term, session: termSession, edits } = body;
+  const { term, session: termSession, edits, section, class: className } = body;
   if (!term || !termSession || !Array.isArray(edits)) {
     return NextResponse.json({ error: 'term, session and edits[] are required' }, { status: 400 });
   }
 
   try {
-    const result = await bulkSaveGrid({ term, session: termSession, edits });
+    const result = await bulkSaveGrid({
+      term,
+      session: termSession,
+      edits,
+      section: section === 'science' ? 'science' : 'college',
+      className,
+    });
     return NextResponse.json(result);
   } catch (err: any) {
     console.error('grid save error:', err);

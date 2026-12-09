@@ -109,20 +109,8 @@ export default function ReportCardDisplay({ result, student, classStats, schoolL
             </div>
           </div>
 
-          {/* Student passport photo */}
-          <div className="w-16 h-20 border-2 border-gray-400 flex items-center justify-center bg-gray-50 text-gray-400 text-[9px] text-center rounded shrink-0 overflow-hidden">
-            {student?.photo
-              ? <img src={student.photo} alt="Student" className="w-full h-full object-cover" />
-              : (
-                <div className="flex flex-col items-center gap-0.5 text-gray-400">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>
-                  </svg>
-                  <span className="text-[8px]">Passport<br/>Photo</span>
-                </div>
-              )
-            }
-          </div>
+          {/* Spacer to keep the title centered opposite the logo */}
+          <div className="w-16 shrink-0" aria-hidden="true" />
         </div>
 
         {/* ── INFO GRID ── */}
@@ -288,7 +276,6 @@ export default function ReportCardDisplay({ result, student, classStats, schoolL
 
         {/* ── COMMENTS ── */}
         <div className="border-t-2 border-gray-300 text-[10px]">
-          <CommentRow label="Academic Adviser's Report" value={result.teacherComment    || '—'} />
           <CommentRow label="Form Master's Report"      value={result.formMasterComment || '—'} />
           <CommentRow label="Principal's Report"        value={result.principalComment  || '—'} />
         </div>

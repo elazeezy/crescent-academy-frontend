@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
-  ChevronLeft, Loader2, AlertCircle, Save, Table2, CheckCircle2, RotateCcw, Plus, X,
+  ChevronLeft, Loader2, AlertCircle, Save, Table2, CheckCircle2, RotateCcw, Plus, X, PenLine,
 } from 'lucide-react';
 import { calculateGrade } from '@/lib/grading';
 import { SECTIONS, getClassNamesForSection, type Section } from '@/lib/subjects';
@@ -29,11 +29,15 @@ interface StudentRow {
   rows: Record<string, Cell>;
 }
 interface Cohort { term: string; session: string; count: number }
+interface ClassSignatures {
+  formMasterSignature: string; principalSignature: string; schoolStamp: string;
+}
 interface GridData {
   section: Section; class: string; term: string; session: string;
   subjects: string[]; customSubjects: string[]; students: StudentRow[];
-  cohorts: Cohort[]; savedCount: number;
+  cohorts: Cohort[]; savedCount: number; signatures: ClassSignatures;
 }
+type SignatureType = keyof ClassSignatures;
 
 const gradeColor = (g: string) => {
   if (g.startsWith('A')) return 'text-emerald-400';
@@ -78,6 +82,11 @@ export default function ResultsGrid({
 
   const classOptions = getClassNamesForSection(section);
   const subjectsApi = apiBase.replace(/\/grid$/, '/subjects');
+  const signaturesApi = apiBase.replace(/\/grid$/, '/signatures');
+
+  // ── Per-class signatures / stamp ──
+  const [showSignatures, setShowSignatures] = useState(false);
+  const [sigBusy, setSigBusy] = useState<SignatureType | null>(null);
 
   // ── Add / remove custom subject ──
   const [showAddSubject, setShowAddSubject] = useState(false);
@@ -140,9 +149,35 @@ export default function ResultsGrid({
     }
   };
 
+  const uploadSignature = async (type: SignatureType, file: File) => {
+    if (!data) return;
+    setSigBusy(type); setToast(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('type', type);
+      fd.append('section', data.section);
+      fd.append('class', data.class);
+      fd.append('term', data.term);
+      fd.append('session', data.session);
+      const res = await fetch(signaturesApi, { method: 'POST', body: fd });
+      const json = await res.json();
+      if (!res.ok) { setToast({ type: 'error', text: json.error ?? 'Upload failed' }); return; }
+      setData((prev) => (prev ? { ...prev, signatures: { ...prev.signatures, [type]: json.url } } : prev));
+      setToast({
+        type: 'success',
+        text: `Applied to ${json.updated} saved result${json.updated !== 1 ? 's' : ''} in ${data.class}.`,
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Network error uploading signature.' });
+    } finally {
+      setSigBusy(null);
+    }
+  };
+
   const removeSubject = async (name: string) => {
     if (!data) return;
-    if (!confirm(`Remove the subject "${name}" from ${data.class}? Saved scores for it are not deleted, but the column is hidden.`)) return;
+    if (!confirm(`Remove the subject "${name}" from ${data.class}? It has nothing recorded in it, so it will be taken off this class's grid.`)) return;
     setSubjectBusy(true); setToast(null);
     try {
       const res = await fetch(subjectsApi, {
@@ -165,6 +200,14 @@ export default function ResultsGrid({
     if (d !== undefined) return d;
     return data?.students.find((s) => s.id === studentId)?.rows[subject]?.[field] ?? 0;
   };
+
+  // A subject can only be removed when nothing has been recorded in it — no student in
+  // the loaded class has a saved total or a CBT score for it.
+  const subjectHasScores = (subject: string) =>
+    !!data?.students.some((s) => {
+      const c = s.rows[subject];
+      return !!c && (c.total > 0 || c.isCbt);
+    });
 
   const liveTotalGrade = (studentId: string, subject: string) => {
     const t = valueOf(studentId, subject, 'test1')
@@ -219,7 +262,7 @@ export default function ResultsGrid({
       const res = await fetch(apiBase, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ term, session: academicSession, edits }),
+        body: JSON.stringify({ term, session: academicSession, edits, section: data.section, class: data.class }),
       });
       const json = await res.json();
       if (!res.ok) { setToast({ type: 'error', text: json.error ?? 'Save failed' }); return; }
@@ -366,6 +409,14 @@ export default function ResultsGrid({
         >
           <Plus size={15} /> Add Subject
         </button>
+        <button
+          onClick={() => setShowSignatures((v) => !v)}
+          disabled={!data}
+          title={data ? 'Upload the class teacher & principal signatures once for this whole class' : 'Open a class grid first'}
+          className="flex items-center gap-2 bg-white/8 hover:bg-white/14 text-white px-4 py-2.5 rounded-xl text-sm font-bold border border-white/10 transition-all active:scale-95 disabled:opacity-40"
+        >
+          <PenLine size={15} /> Signatures
+        </button>
       </div>
 
       {/* Add-subject inline form */}
@@ -417,6 +468,45 @@ export default function ResultsGrid({
           <p className="w-full text-[11px] text-slate-400">
             The subject becomes a column for every student in that class, and is saved so it stays.
           </p>
+        </div>
+      )}
+
+      {/* Per-class signatures / stamp */}
+      {data && showSignatures && (
+        <div className="bg-sky-500/[0.05] border border-sky-500/20 rounded-2xl p-5">
+          <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+            <div>
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <PenLine size={15} className="text-sky-300" /> Signatures for {data.class}
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Upload each one <span className="text-sky-300 font-semibold">once</span> for {data.term}, {data.session} — it is stamped onto every student&apos;s report card in this class.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <SignatureBox
+              label="Class Teacher / Form Master"
+              shape="rect"
+              url={data.signatures.formMasterSignature}
+              busy={sigBusy === 'formMasterSignature'}
+              onPick={(f) => uploadSignature('formMasterSignature', f)}
+            />
+            <SignatureBox
+              label="Principal's Signature"
+              shape="rect"
+              url={data.signatures.principalSignature}
+              busy={sigBusy === 'principalSignature'}
+              onPick={(f) => uploadSignature('principalSignature', f)}
+            />
+            <SignatureBox
+              label="Official School Stamp"
+              shape="circle"
+              url={data.signatures.schoolStamp}
+              busy={sigBusy === 'schoolStamp'}
+              onPick={(f) => uploadSignature('schoolStamp', f)}
+            />
+          </div>
         </div>
       )}
 
@@ -487,29 +577,26 @@ export default function ResultsGrid({
                   <th className="sticky left-0 top-0 z-30 bg-slate-800 border-b border-r border-white/15 px-4 py-2.5 text-left align-bottom min-w-[230px]">
                     <span className="text-[11px] font-bold text-slate-200 uppercase tracking-widest">Student</span>
                   </th>
-                  {data.subjects.map((subject, i) => {
-                    const custom = data.customSubjects.includes(subject);
-                    return (
-                      <th
-                        key={subject}
-                        colSpan={5}
-                        className={`sticky top-0 z-20 border-b border-r border-white/15 px-3 py-2.5 text-center ${i % 2 === 0 ? 'bg-slate-800' : 'bg-slate-800/80'}`}
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="text-[13px] font-bold text-white whitespace-nowrap">{subject}</span>
-                          {custom && (
-                            <button
-                              onClick={() => removeSubject(subject)}
-                              title="Remove this added subject from the class"
-                              className="text-slate-400 hover:text-red-400 transition-colors"
-                            >
-                              <X size={13} />
-                            </button>
-                          )}
-                        </span>
-                      </th>
-                    );
-                  })}
+                  {data.subjects.map((subject, i) => (
+                    <th
+                      key={subject}
+                      colSpan={5}
+                      className={`sticky top-0 z-20 border-b border-r border-white/15 px-3 py-2.5 text-center ${i % 2 === 0 ? 'bg-slate-800' : 'bg-slate-800/80'}`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="text-[13px] font-bold text-white whitespace-nowrap">{subject}</span>
+                        {!subjectHasScores(subject) && (
+                          <button
+                            onClick={() => removeSubject(subject)}
+                            title={`Remove "${subject}" from this class (nothing recorded in it)`}
+                            className="text-slate-400 hover:text-red-400 transition-colors"
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </span>
+                    </th>
+                  ))}
                 </tr>
                 {/* Field sub-header */}
                 <tr>
@@ -630,6 +717,41 @@ export default function ResultsGrid({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function SignatureBox({ label, url, shape, busy, onPick }: {
+  label: string;
+  url: string;
+  shape: 'rect' | 'circle';
+  busy: boolean;
+  onPick: (file: File) => void;
+}) {
+  const preview = shape === 'circle' ? 'w-24 h-24 rounded-full mx-auto' : 'w-full h-20 rounded-xl';
+  return (
+    <div className="flex flex-col items-center gap-3 bg-white/[0.02] border border-white/8 rounded-2xl p-4 text-center">
+      <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wider leading-snug">{label}</p>
+      <div className={`${preview} border-2 border-dashed border-white/15 bg-slate-800/60 overflow-hidden flex items-center justify-center`}>
+        {url
+          ? <img src={url} alt={label} className="w-full h-full object-contain" />
+          : <span className="text-[10px] text-slate-600 font-medium">No image</span>}
+      </div>
+      <label className={`inline-flex items-center gap-2 cursor-pointer text-xs font-bold px-4 py-2 rounded-xl transition-all active:scale-95 ${
+        url ? 'bg-white/8 hover:bg-white/14 text-slate-300 border border-white/10' : 'bg-sky-600 hover:bg-sky-500 text-white'
+      }`}>
+        {busy
+          ? <><Loader2 size={13} className="animate-spin" /> Uploading…</>
+          : url ? '↑ Replace' : '↑ Upload'}
+        <input
+          type="file"
+          accept="image/*"
+          className="hidden"
+          disabled={busy}
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) onPick(f); e.target.value = ''; }}
+        />
+      </label>
+      {url && <p className="text-[10px] text-emerald-400 font-semibold">✓ Uploaded</p>}
     </div>
   );
 }

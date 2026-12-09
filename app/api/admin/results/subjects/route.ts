@@ -36,10 +36,11 @@ export async function DELETE(req: Request) {
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'Invalid body' }, { status: 400 }); }
 
-  await removeCustomSubject({
+  const removed = await removeCustomSubject({
     section: asSection(body.section),
     className: body.class ?? body.className,
     name: body.name,
   });
+  if (!removed.ok) return NextResponse.json({ error: removed.error }, { status: 400 });
   return NextResponse.json({ message: 'Subject removed' });
 }
