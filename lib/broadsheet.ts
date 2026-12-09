@@ -1,7 +1,10 @@
 import Student from '@/models/Student';
 import Result from '@/models/Result';
+import HiddenSubject from '@/models/HiddenSubject';
 import { calculateGrade } from '@/lib/grading';
 import { classNameRegex, getSubjectsForClass, getGradeRemark } from '@/lib/subjects';
+
+const normaliseClass = (s: string) => (s || '').replace(/[\s.]/g, '').toLowerCase();
 
 export type BroadsheetTerm = '1st Term' | '2nd Term' | '3rd Term' | 'cumulative';
 export const REAL_TERMS: BroadsheetTerm[] = ['1st Term', '2nd Term', '3rd Term'];
@@ -70,6 +73,15 @@ export async function generateBroadsheet({
     resultsByStudent.get(key)!.push(r);
   }
 
+  // Subjects staff have removed from this class — kept out of the broadsheet entirely,
+  // so an unscored, removed subject can't drag down averages via the subject count.
+  const hiddenDocs = await HiddenSubject.find({ section }).lean() as any[];
+  const hidden = new Set(
+    hiddenDocs
+      .filter((h) => normaliseClass(h.className) === normaliseClass(targetClass))
+      .map((h) => h.name as string),
+  );
+
   const canonicalSubjects = getSubjectsForClass(targetClass);
   const extraSubjects = new Set<string>();
   for (const r of results) {
@@ -77,7 +89,7 @@ export async function generateBroadsheet({
       if (!canonicalSubjects.includes(sub.subjectName)) extraSubjects.add(sub.subjectName);
     }
   }
-  const subjects = [...canonicalSubjects, ...extraSubjects];
+  const subjects = [...canonicalSubjects, ...extraSubjects].filter((s) => !hidden.has(s));
   const subjectCount = subjects.length;
 
   const rows: BroadsheetStudentRow[] = students.map((s: any) => {

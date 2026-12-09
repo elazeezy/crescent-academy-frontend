@@ -121,6 +121,16 @@ export async function loadGrid(opts: {
       .map((h) => h.name as string),
   );
 
+  // Self-heal: scrub any EMPTY entries of removed subjects still lingering on results
+  // (e.g. from before they were removed), so a removed subject fully disappears from
+  // report cards and broadsheet. Only touches entries with nothing recorded.
+  if (hiddenSet.size > 0) {
+    await Result.updateMany(
+      { student: { $in: ids } },
+      { $pull: { subjects: { subjectName: { $in: [...hiddenSet] }, total: { $lte: 0 }, isCbt: { $ne: true } } } },
+    );
+  }
+
   // Columns = canonical subjects for the class, then staff-added custom subjects,
   // then any extra subject names that already have saved scores for THIS term/session
   // (renamed/legacy subjects), so nothing a student has been scored on is ever hidden —
@@ -272,6 +282,13 @@ export async function removeCustomSubject(opts: {
     { section: opts.section, className, name },
     { $setOnInsert: { section: opts.section, className, name } },
     { upsert: true },
+  );
+  // Scrub the (empty) subject from every result in the class so it disappears
+  // everywhere in the backend — broadsheet, report cards and totals alike. Safe
+  // because we only reach here when nothing has been recorded in the subject.
+  await Result.updateMany(
+    { student: { $in: ids } },
+    { $pull: { subjects: { subjectName: name } } },
   );
   return { ok: true };
 }
